@@ -6,13 +6,12 @@ const fail = message => { $('error').textContent = message; $('error').hidden = 
 addEventListener('unhandledrejection', e => fail('오류: ' + (e.reason?.message || e.reason)));
 $('error').onclick = () => $('error').hidden = true;
 
-const { createShelf, STAGES } = await import('./shelf.js').catch(e => {
+const { createShelf, STAGES, PER_STAGE } = await import('./shelf.js').catch(e => {
   fail('3D 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'); throw e;
 });
 
 const bundle = await unlock();
-const slotTitle = book => bundle.stages[STAGES[book.stage][0]]?.[book.n - 1] || '';
-const titleOf = (r, book) => r.title || slotTitle(book);
+const titleOf = (r, book) => r.title || book.title;
 // 직접 넣은 표지가 있으면 그것을, 없으면 제목이 같은 표지를 쓴다
 const coverOf = (r, book) => r.cover || bundle.byTitle.get(norm(titleOf(r, book))) || null;
 
@@ -28,12 +27,25 @@ const record = id => {
 };
 
 let selected = null, tab = 'read', recorder = null, card = null, urls = [];
-const shelf = createShelf(book => { if (book) select(book); else close(); });
-
-const refreshFace = book => {
+// 단계 책장: 제목이 있거나 기록이 있는 자리. 나머지 표지는 모두 "전체" 책장에 꽂는다.
+const sections = STAGES.map(([name, color], stage) => ({
+  label: 'Stage ' + name, color,
+  books: Array.from({ length: PER_STAGE }, (_, i) =>
+    ({ id: `${name}-${i + 1}`, stage, n: i + 1, title: bundle.stages[name]?.[i] || '' }))
+    .filter(b => b.title || info.has(b.id) || reads[b.id])
+}));
+const placed = new Set(sections.flatMap(s => s.books.map(b => norm(b.title))));
+sections.push({
+  label: '전체', color: '#e8ded0',
+  books: bundle.covers.filter(c => !placed.has(norm(c.title)))
+    .map((c, i) => ({ id: 'c-' + norm(c.title), stage: STAGES.length, n: i + 1, title: c.title }))
+});
+const allBooks = sections.flatMap(s => s.books);
+const shelf = createShelf(sections, book => {
   const r = info.get(book.id) || { title: '' };
-  shelf.setFace(book.id, titleOf(r, book), coverOf(r, book));
-};
+  return { title: titleOf(r, book), cover: coverOf(r, book) };
+}, book => { if (book) select(book); else close(); });
+
 const url = blob => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -62,10 +74,10 @@ function render() {
   $('panel').hidden = !selected;
   const r = selected && record(selected.id);
   const cover = r && coverOf(r, selected);
-  if (selected) refreshFace(selected);
+  if (selected) shelf.refresh(selected.id);
   shelf.update(reads, selected?.id);
   if (!selected) return;
-  $('title').textContent = titleOf(r, selected) || `Stage ${STAGES[selected.stage][0]} · ${selected.n}번 책`;
+  $('title').textContent = titleOf(r, selected) || `${selected.n}번 책`;
   $('thumb').hidden = !cover;
   if (cover) $('thumb').src = url(cover);
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
@@ -196,7 +208,7 @@ function bookTab(r) {
   };
   title.oninput = show;
   title.onchange = async () => {
-    r.title = title.value.trim(); await save(r); refreshFace(selected);
+    r.title = title.value.trim(); await save(r); shelf.refresh(selected.id);
     $('title').textContent = r.title || `${selected.n}번 책`;
   };
   const file = el('input', { type: 'file', accept: 'image/*', hidden: true });
@@ -243,18 +255,26 @@ $('file').onchange = async () => {
     }
     Object.assign(reads, data.reads);
     localStorage.setItem(KEY, JSON.stringify(reads));
-    shelf.books.forEach(refreshFace);
-    render();
+    location.reload();
   } catch { fail('백업 파일을 읽지 못했습니다.'); }
   $('file').value = '';
 };
 
-STAGES.forEach(([name, color], s) => {
+[...STAGES, ['전체', '#e8ded0']].forEach(([name, color], s) => {
   const b = button(name, () => { close(); shelf.goto(s); });
   b.style.background = color;
   $('stages').append(b);
 });
 for (const b of $('tabs').children) b.onclick = () => { stopRecording(); tab = b.dataset.tab; card = null; render(); };
 $('close').onclick = close;
-shelf.books.forEach(refreshFace);
+for (const book of allBooks) $('titles').append(el('option', { value: titleOf(info.get(book.id) || { title: '' }, book) }));
+$('search').onchange = () => {
+  const q = norm($('search').value);
+  if (!q) return;
+  const name = b => norm(titleOf(info.get(b.id) || { title: '' }, b));
+  const book = allBooks.find(b => name(b) === q) || allBooks.find(b => name(b).includes(q));
+  if (!book) return fail('그 제목의 책을 찾지 못했습니다.');
+  $('search').value = ''; $('search').blur();
+  select(book); shelf.reveal(book.id);
+};
 render();

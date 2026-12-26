@@ -10,7 +10,8 @@ export const PER_STAGE = 24;
 const PER_ROW = 12, ROWS = PER_STAGE / PER_ROW;
 const GAP = 2.6, SPACING = 0.95, W = 1.45, H = 1.9, TILT = 0.4, TOP = 2.1;
 
-export function createShelf(onPick) {
+// sections: [{ label, color, books }] / getFace(book) → { title, cover }
+export function createShelf(sections, getFace, onPick) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   document.body.prepend(renderer.domElement);
@@ -31,9 +32,11 @@ export function createShelf(onPick) {
   const back = new THREE.MeshStandardMaterial({ color: '#4d3222' });
   const bookGeo = new THREE.BoxGeometry(W, H, 0.04);
   const faceGeo = new THREE.PlaneGeometry(W, H);
+  const plankGeo = new THREE.BoxGeometry(width, .34, 1.6);
+  const backGeo = new THREE.BoxGeometry(width, GAP, .2);
   const markGeo = new THREE.CircleGeometry(0.17, 5);
   const markMat = new THREE.MeshBasicMaterial({ color: '#ffd93b' });
-  const books = [];
+  const rows = [], byId = new Map(), starts = [];
 
   function texture(canvas) {
     const t = new THREE.CanvasTexture(canvas);
@@ -71,47 +74,61 @@ export function createShelf(onPick) {
     return new THREE.MeshBasicMaterial({ map: texture(c) });
   }
 
-  STAGES.forEach(([name, color], s) => {
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: .6 });
-    for (let n = 0; n < PER_STAGE; n++) {
-      const row = s * ROWS + Math.floor(n / PER_ROW), y = -row * GAP;
-      const x = (n % PER_ROW - (PER_ROW - 1) / 2) * SPACING;
-      const b = addMesh(bookGeo, mat, x, y, 0);
-      b.userData = { id: name + '-' + (n + 1), stage: s, n: n + 1 };
-      const face = new THREE.Mesh(faceGeo, paintFace('', n + 1, color));
+  sections.forEach(section => {
+    const mat = new THREE.MeshStandardMaterial({ color: section.color, roughness: .6 });
+    const blank = new THREE.MeshBasicMaterial({ color: section.color });
+    const first = rows.length;
+    starts.push(first);
+    section.books.forEach((book, i) => {
+      const row = first + Math.floor(i / PER_ROW);
+      const b = addMesh(bookGeo, mat, (i % PER_ROW - (PER_ROW - 1) / 2) * SPACING, -row * GAP, 0);
+      b.rotation.y = TILT;
+      b.userData = { book, row, color: section.color, blank, shown: null };
+      const face = new THREE.Mesh(faceGeo, blank);
       face.position.z = .022;
       const mark = new THREE.Mesh(markGeo, markMat);
       mark.position.set(-W / 2 + .22, H / 2 - .22, .03);
       mark.visible = false;
       b.add(face, mark);
-      books.push(b);
+      (rows[row] ||= []).push(b);
+      byId.set(book.id, b);
+    });
+    for (let row = first; row < rows.length; row++) {
+      addMesh(plankGeo, wood, 0, -row * GAP - H / 2 - .17, 0);
+      addMesh(backGeo, back, 0, -row * GAP, -.9);
     }
-    for (let r = 0; r < ROWS; r++) {
-      const y = -(s * ROWS + r) * GAP;
-      addMesh(new THREE.BoxGeometry(width, .34, 1.6), wood, 0, y - H / 2 - .17, 0);
-      addMesh(new THREE.BoxGeometry(width, GAP, .2), back, 0, y, -.9);
-    }
-    addMesh(new THREE.PlaneGeometry(1.5, .33), label('Stage ' + name, color),
-      -width / 2 + .85, -s * ROWS * GAP - H / 2 - .17, .81);
+    addMesh(new THREE.PlaneGeometry(1.5, .33), label(section.label, section.color),
+      -width / 2 + .85, -first * GAP - H / 2 - .17, .81);
   });
+  const books = rows.flat();
 
-  const byId = new Map(books.map(b => [b.userData.id, b]));
-  async function setFace(id, title, cover) {
-    const b = byId.get(id), data = b.userData;
-    if ((data.title || '') === title && (data.cover || null) === cover) return;
-    data.title = title; data.cover = cover;
+  // 화면 근처의 표지만 메모리에 올린다 (900권 이상이라 전부 올리면 iPad가 버티지 못한다)
+  const loaded = new Set();
+  function setMaterial(b, material) {
+    const face = b.children[0];
+    if (face.material !== b.userData.blank) { face.material.map.dispose(); face.material.dispose(); }
+    face.material = material;
+  }
+  async function load(b) {
+    const data = b.userData, ticket = data.shown = {};
+    loaded.add(b);
+    const { title, cover } = getFace(data.book);
     const image = cover ? await createImageBitmap(cover).catch(() => null) : null;
-    if (data.title === title && data.cover === cover) {
-      const face = b.children[0];
-      face.material.map.dispose(); face.material.dispose();
-      face.material = paintFace(title, data.n, STAGES[data.stage][1], image);
-      draw();
-    }
+    if (data.shown === ticket) { setMaterial(b, paintFace(title, data.book.n, data.color, image)); draw(); }
     image?.close();
   }
+  function stream() {
+    const center = Math.round(-camY / GAP), reach = Math.ceil(viewH / GAP / 2) + 2;
+    for (const b of loaded) {
+      if (Math.abs(b.userData.row - center) <= reach + 2) continue;
+      b.userData.shown = null; setMaterial(b, b.userData.blank); loaded.delete(b);
+    }
+    for (let r = Math.max(0, center - reach); r <= Math.min(rows.length - 1, center + reach); r++)
+      for (const b of rows[r] || []) if (!b.userData.shown) load(b);
+  }
 
-  let camY = 0, queued = false, viewH = 10;
-  const bottom = -(STAGES.length * ROWS - 1) * GAP - 1.8;
+  let camY = 0, queued = false, viewH = 10, glide = 0;
+  const bottom = -(rows.length - 1) * GAP - 1.8;
 
   function draw() {
     if (queued) return;
@@ -122,46 +139,67 @@ export function createShelf(onPick) {
       renderer.render(scene, camera);
     });
   }
-  const scrollTo = y => { camY = Math.min(TOP - viewH / 2, Math.max(bottom + viewH / 2, y)); draw(); };
+  const scrollTo = y => { camY = Math.min(TOP - viewH / 2, Math.max(bottom + viewH / 2, y)); stream(); draw(); };
+  const scrollToRow = row => { cancelAnimationFrame(glide); scrollTo(-row * GAP + TOP - viewH / 2); };
 
   // 선택한 책은 앞으로 나와 정면을 본다
   function update(reads, selectedId) {
     for (const b of books) {
-      const picked = b.userData.id === selectedId;
+      const picked = b.userData.book.id === selectedId;
       b.rotation.y = picked ? 0 : TILT;
       b.position.z = picked ? 1.3 : 0;
       b.scale.setScalar(picked ? 1.12 : 1);
-      b.children[1].visible = reads[b.userData.id] > 0;
+      b.children[1].visible = reads[b.userData.book.id] > 0;
     }
     draw();
+  }
+  function refresh(id) {
+    const b = byId.get(id);
+    if (b?.userData.shown) load(b);
   }
 
   const ray = new THREE.Raycaster(), point = new THREE.Vector2();
   const el = renderer.domElement;
   const unitsPerPixel = () => viewH / innerHeight;
   let start = null;
+  // 손가락을 튕기면 미끄러지듯 넘어간다
+  function fling(speed) {
+    let last = performance.now();
+    const step = now => {
+      const dt = Math.min(now - last, 50); last = now;
+      const before = camY;
+      scrollTo(camY + speed * dt);
+      speed *= Math.exp(-dt / 325);
+      if (camY !== before && Math.abs(speed) > .001) glide = requestAnimationFrame(step);
+    };
+    glide = requestAnimationFrame(step);
+  }
   el.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
-    start = { x: e.clientX, y: e.clientY, camY, moved: false };
+    cancelAnimationFrame(glide);
+    start = { x: e.clientX, y: e.clientY, camY, moved: false, lastY: e.clientY, time: e.timeStamp, speed: 0 };
     el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointermove', e => {
     if (!start || !e.isPrimary) return;
     const dy = e.clientY - start.y;
     if (Math.hypot(e.clientX - start.x, dy) > 8) start.moved = true;
-    if (start.moved) scrollTo(start.camY + dy * unitsPerPixel());
+    if (!start.moved) return;
+    start.speed = (e.clientY - start.lastY) * unitsPerPixel() / Math.max(e.timeStamp - start.time, 8);
+    start.lastY = e.clientY; start.time = e.timeStamp;
+    scrollTo(start.camY + dy * unitsPerPixel());
   });
   el.addEventListener('pointerup', e => {
     if (!start || !e.isPrimary) return;
     if (!start.moved) {
       point.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
       ray.setFromCamera(point, camera);
-      onPick(ray.intersectObjects(books, false)[0]?.object.userData || null);
-    }
+      onPick(ray.intersectObjects(books, false)[0]?.object.userData.book || null);
+    } else if (e.timeStamp - start.time < 80) fling(start.speed);
     start = null;
   });
   el.addEventListener('pointercancel', () => start = null);
-  el.addEventListener('wheel', e => scrollTo(camY - e.deltaY * unitsPerPixel()), { passive: true });
+  el.addEventListener('wheel', e => { cancelAnimationFrame(glide); scrollTo(camY - e.deltaY * unitsPerPixel()); }, { passive: true });
 
   function resize() {
     const top = camY + viewH / 2;
@@ -173,12 +211,14 @@ export function createShelf(onPick) {
     camera.updateProjectionMatrix();
     scrollTo(top - viewH / 2);
   }
-  camY = TOP - viewH / 2;
+  camY = TOP - 5;
   addEventListener('resize', resize);
   resize();
+  scrollToRow(0);
 
   return {
-    update, setFace, books: books.map(b => b.userData), total: books.length,
-    goto: s => scrollTo(-s * ROWS * GAP + TOP - viewH / 2)
+    update, refresh, total: books.length,
+    goto: section => scrollToRow(starts[section]),
+    reveal: id => { const b = byId.get(id); if (b) scrollToRow(b.userData.row); }
   };
 }

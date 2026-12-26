@@ -24,6 +24,8 @@
   header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 16px 16px;
     display:flex;gap:12px;align-items:center;background:linear-gradient(#1d1712,transparent)}
   h1{margin:0;font-size:22px;flex:1}
+  header h1{white-space:nowrap}
+  #search{width:min(240px,26vw)}
   nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;justify-content:center;
     padding:12px 8px calc(env(safe-area-inset-bottom) + 12px);background:linear-gradient(transparent,#1d1712 45%)}
   nav button{flex:0 1 64px;padding:0}
@@ -68,7 +70,9 @@
   </form>
 </div>
 <header>
-  <h1>ORT 책장</h1><div id="total"></div>
+  <h1>ORT 책장</h1>
+  <input id="search" type="search" list="titles" placeholder="제목 검색" autocapitalize="off" aria-label="제목 검색">
+  <datalist id="titles"></datalist><div id="total"></div>
   <button id="export" type="button">백업</button>
   <button id="import" type="button">복원</button>
   <input id="file" type="file" accept="application/json,.json" hidden>
