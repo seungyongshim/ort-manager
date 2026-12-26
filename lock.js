@@ -14,10 +14,10 @@ function parse(buffer) {
   const size = new DataView(buffer).getUint32(0, true);
   const { stages, covers } = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size)));
   let offset = 4 + size;
-  const list = covers.map(([title, length]) => {
+  const list = covers.map(([title, length, stage]) => {
     const blob = new Blob([new Uint8Array(buffer, offset, length)], { type: 'image/jpeg' });
     offset += length;
-    return { title, blob };
+    return { title, blob, stage };
   });
   return { stages, covers: list, byTitle: new Map(list.map(c => [norm(c.title), c.blob])) };
 }

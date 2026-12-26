@@ -27,18 +27,21 @@ const record = id => {
 };
 
 let selected = null, tab = 'read', recorder = null, card = null, urls = [];
-// 단계 책장: 제목이 있거나 기록이 있는 자리. 나머지 표지는 모두 "전체" 책장에 꽂는다.
+// 단계 책장: 배치한 제목을 먼저, 이어서 단계가 확인된 표지. 확인 못 한 것은 "기타"에 꽂는다.
+const curated = STAGES.map(([name], stage) => Array.from({ length: PER_STAGE }, (_, i) =>
+  ({ id: `${name}-${i + 1}`, stage, n: i + 1, title: bundle.stages[name]?.[i] || '' }))
+  .filter(b => b.title || info.has(b.id) || reads[b.id]));
+const placed = new Set(curated.flat().map(b => norm(b.title)));
+const rest = bundle.covers.filter(c => !placed.has(norm(c.title)));
+const fromCover = (stage, offset) => (c, i) => ({ id: 'c-' + norm(c.title), stage, n: offset + i + 1, title: c.title });
 const sections = STAGES.map(([name, color], stage) => ({
-  label: 'Stage ' + name, color,
-  books: Array.from({ length: PER_STAGE }, (_, i) =>
-    ({ id: `${name}-${i + 1}`, stage, n: i + 1, title: bundle.stages[name]?.[i] || '' }))
-    .filter(b => b.title || info.has(b.id) || reads[b.id])
+  key: name, label: 'Stage ' + name, color,
+  books: [...curated[stage], ...rest.filter(c => c.stage === name).map(fromCover(stage, curated[stage].length))]
 }));
-const placed = new Set(sections.flatMap(s => s.books.map(b => norm(b.title))));
+const names = new Set(STAGES.map(([name]) => name));
 sections.push({
-  label: '전체', color: '#e8ded0',
-  books: bundle.covers.filter(c => !placed.has(norm(c.title)))
-    .map((c, i) => ({ id: 'c-' + norm(c.title), stage: STAGES.length, n: i + 1, title: c.title }))
+  key: '기타', label: '기타', color: '#e8ded0',
+  books: rest.filter(c => !names.has(c.stage)).map(fromCover(STAGES.length, 0))
 });
 const allBooks = sections.flatMap(s => s.books);
 const shelf = createShelf(sections, book => {
@@ -260,7 +263,7 @@ $('file').onchange = async () => {
   $('file').value = '';
 };
 
-[...STAGES, ['전체', '#e8ded0']].forEach(([name, color], s) => {
+sections.forEach(({ key: name, color }, s) => {
   const b = button(name, () => { close(); shelf.goto(s); });
   b.style.background = color;
   $('stages').append(b);

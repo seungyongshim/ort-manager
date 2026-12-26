@@ -55,6 +55,32 @@ async function download(id) {
   return null;
 }
 
+// 판본의 시리즈 표기("Stage 5" 등)로 단계를 정한다. 표기가 없으면 빈 값.
+async function findStages(docs) {
+  const file = path.join(cache, 'editions.json');
+  const known = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const queue = docs.filter(d => !known[d.cover_i]);
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let d; (d = queue.pop());) {
+      try {
+        const res = await fetch(`https://openlibrary.org${d.key}/editions.json?limit=50`, { headers });
+        if (!res.ok) throw new Error(res.status);
+        known[d.cover_i] = (await res.json()).entries.map(e => ({
+          text: [e.title, e.subtitle, ...(e.series || []), e.edition_name].filter(Boolean).join(' | '), covers: e.covers || [] }));
+      } catch (e) { console.warn('판본 조회 실패', d.key, e.message); }
+    }
+  }));
+  fs.writeFileSync(file, JSON.stringify(known));
+  // "Stages 6-7" 같은 묶음 표기는 제외
+  const re = /\bstages?\s*(\d+\+?)(?!\s*[-–&\d])/i;
+  return d => {
+    const editions = known[d.cover_i] || [];
+    const sameCover = editions.filter(e => e.covers.includes(d.cover_i));
+    const found = [...sameCover, ...editions].map(e => e.text.match(re)?.[1]).find(Boolean) || '';
+    return found === '1+' ? found : found.replace('+', '');
+  };
+}
+
 function password() {
   if (!fs.existsSync(passwordFile)) {
     const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -75,22 +101,24 @@ function password() {
     const key = norm(d.title);
     if (key && (!best.has(key) || score(d) > score(best.get(key)))) best.set(key, d);
   }
+  const stageOf = await findStages([...best.values()]);
   const queue = [...best.values()], covers = [];
   console.log('표지 후보', queue.length);
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let d; (d = queue.pop());) {
       const data = await download(d.cover_i);
-      if (data) covers.push({ title: d.title, data });
+      if (data) covers.push({ title: d.title, data, stage: stageOf(d) });
     }
   }));
   covers.sort((a, b) => a.title.localeCompare(b.title));
 
   const have = new Set(covers.map(c => norm(c.title)));
   const missing = Object.values(STAGE_TITLES).flat().filter(t => !have.has(norm(t)));
+  console.log('단계 확인', covers.filter(c => c.stage).length);
   console.log('받은 표지', covers.length, '/ 책장 배치 중 표지 없음', missing.length, missing.join(', '));
 
   // [헤더 길이 4바이트][JSON 헤더][JPEG들] → AES-256-GCM. 파일 = salt(16) + iv(12) + 암호문
-  const header = Buffer.from(JSON.stringify({ stages: STAGE_TITLES, covers: covers.map(c => [c.title, c.data.length]) }));
+  const header = Buffer.from(JSON.stringify({ stages: STAGE_TITLES, covers: covers.map(c => [c.title, c.data.length, c.stage]) }));
   const size = Buffer.alloc(4); size.writeUInt32LE(header.length);
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
   const key = crypto.pbkdf2Sync(password(), salt, 600000, 32, 'sha256');
