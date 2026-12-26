@@ -35,7 +35,12 @@
   .head{display:flex;gap:10px;align-items:center}
   .head h2{margin:0;font-size:19px;flex:1}
   #thumb{height:72px;border-radius:6px}
-  #tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  #tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  #tabs button{padding:0}
+  textarea,select{font:inherit;font-size:17px;color:#2a211a;background:#fff;border:1px solid #d9cbb8;border-radius:12px;padding:10px;box-sizing:border-box}
+  textarea{width:100%;resize:vertical}
+  .row>select{flex:1;min-height:48px}
+  li.now{background:#fff1a8}
   #tabs .on{background:#2a211a;color:#fff}
   #body{overflow:auto;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
   #body>*{flex-shrink:0}
@@ -45,6 +50,8 @@
   ul{list-style:none;margin:0;padding:0}
   li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eadfd0}
   li span{flex:1}
+  li input{flex:1.4}
+  li a{color:#2f7d4f;font-weight:700;padding:12px 4px;text-decoration:none}
   li audio{flex:1;min-width:0}
   .card{text-align:center;padding:24px 8px;background:#fff;border-radius:16px}
   .card strong{display:block;font-size:40px}
@@ -106,6 +113,7 @@
   <div class="head"><img id="thumb" alt="표지" hidden><h2 id="title"></h2><button id="close" type="button">닫기</button></div>
   <div id="tabs">
     <button type="button" data-tab="read">읽기</button>
+    <button type="button" data-tab="listen">듣기</button>
     <button type="button" data-tab="record">녹음</button>
     <button type="button" data-tab="words">단어</button>
     <button type="button" data-tab="book">책·표지</button>
