@@ -30,6 +30,10 @@ const record = id => {
 let selected = null, tab = 'read', recorder = null, card = null, urls = [];
 const shelf = createShelf(book => { if (book) select(book); else close(); });
 
+const refreshFace = book => {
+  const r = info.get(book.id) || { title: '' };
+  shelf.setFace(book.id, titleOf(r, book), coverOf(r, book));
+};
 const url = blob => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -58,7 +62,8 @@ function render() {
   $('panel').hidden = !selected;
   const r = selected && record(selected.id);
   const cover = r && coverOf(r, selected);
-  shelf.update(reads, selected?.id, cover);
+  if (selected) refreshFace(selected);
+  shelf.update(reads, selected?.id);
   if (!selected) return;
   $('title').textContent = titleOf(r, selected) || `Stage ${STAGES[selected.stage][0]} · ${selected.n}번 책`;
   $('thumb').hidden = !cover;
@@ -191,7 +196,7 @@ function bookTab(r) {
   };
   title.oninput = show;
   title.onchange = async () => {
-    r.title = title.value.trim(); await save(r);
+    r.title = title.value.trim(); await save(r); refreshFace(selected);
     $('title').textContent = r.title || `${selected.n}번 책`;
   };
   const file = el('input', { type: 'file', accept: 'image/*', hidden: true });
@@ -238,6 +243,7 @@ $('file').onchange = async () => {
     }
     Object.assign(reads, data.reads);
     localStorage.setItem(KEY, JSON.stringify(reads));
+    shelf.books.forEach(refreshFace);
     render();
   } catch { fail('백업 파일을 읽지 못했습니다.'); }
   $('file').value = '';
@@ -250,4 +256,5 @@ STAGES.forEach(([name, color], s) => {
 });
 for (const b of $('tabs').children) b.onclick = () => { stopRecording(); tab = b.dataset.tab; card = null; render(); };
 $('close').onclick = close;
+shelf.books.forEach(refreshFace);
 render();

@@ -1,4 +1,4 @@
-// three.js 3D 책장
+// three.js 3D 책장. ORT는 얇아 책등이 없으므로, 표지를 비스듬히 겹쳐 꽂는다.
 import * as THREE from 'three';
 
 // 단계별 권수는 임시값. 보유 세트 목록을 받으면 교체한다.
@@ -7,7 +7,8 @@ export const STAGES = [
   ['5', '#4caf50'], ['6', '#f08c2e'], ['7', '#2fb8ac'], ['8', '#8e5bb5'], ['9', '#c9a227']
 ];
 export const PER_STAGE = 24;
-const GAP = 3.2, SPACING = 0.46;
+const PER_ROW = 12, ROWS = PER_STAGE / PER_ROW;
+const GAP = 2.6, SPACING = 0.95, W = 1.45, H = 1.9, TILT = 0.4, TOP = 2.1;
 
 export function createShelf(onPick) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -25,43 +26,92 @@ export function createShelf(onPick) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z); scene.add(m); return m;
   };
-  const width = PER_STAGE * SPACING + 0.8;
+  const width = (PER_ROW - 1) * SPACING + W + 0.8;
   const wood = new THREE.MeshStandardMaterial({ color: '#8a5a36', roughness: .8 });
   const back = new THREE.MeshStandardMaterial({ color: '#4d3222' });
-  const bookGeo = new THREE.BoxGeometry(0.4, 2.2, 1.4);
-  const bandGeo = new THREE.BoxGeometry(.41, .18, 1.41);
-  const bandMat = new THREE.MeshStandardMaterial({ color: '#fff1a8', emissive: '#806a10' });
+  const bookGeo = new THREE.BoxGeometry(W, H, 0.04);
+  const faceGeo = new THREE.PlaneGeometry(W, H);
+  const markGeo = new THREE.CircleGeometry(0.17, 5);
+  const markMat = new THREE.MeshBasicMaterial({ color: '#ffd93b' });
   const books = [];
+
+  function texture(canvas) {
+    const t = new THREE.CanvasTexture(canvas);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return t;
+  }
 
   function label(text, color) {
     const c = document.createElement('canvas');
-    c.width = 256; c.height = 72;
+    c.width = 256; c.height = 56;
     const g = c.getContext('2d');
-    g.fillStyle = color; g.fillRect(0, 0, 256, 72);
-    g.fillStyle = '#1d1712'; g.font = 'bold 42px sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 38);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshBasicMaterial({ map: t });
+    g.fillStyle = color; g.fillRect(0, 0, 256, 56);
+    g.fillStyle = '#1d1712'; g.font = 'bold 38px sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 30);
+    return new THREE.MeshBasicMaterial({ map: texture(c) });
+  }
+
+  // 표지 그림. 표지가 없으면 단계 색 바탕에 제목이나 번호를 적는다.
+  function paintFace(title, n, color, image) {
+    const c = document.createElement('canvas');
+    c.width = image ? 192 : 96; c.height = image ? 252 : 126;
+    const g = c.getContext('2d');
+    if (image) g.drawImage(image, 0, 0, c.width, c.height);
+    else {
+      g.fillStyle = color; g.fillRect(0, 0, 96, 126);
+      g.fillStyle = '#1d1712'; g.font = 'bold 13px sans-serif'; g.textBaseline = 'top';
+      let line = '', y = 34;
+      for (const word of (title || String(n)).split(' ')) {
+        if (line && g.measureText(line + ' ' + word).width > 84) { g.fillText(line, 8, y, 84); line = ''; y += 17; }
+        line = line ? line + ' ' + word : word;
+      }
+      g.fillText(line, 8, y, 84);
+    }
+    return new THREE.MeshBasicMaterial({ map: texture(c) });
   }
 
   STAGES.forEach(([name, color], s) => {
-    const y = -s * GAP;
-    addMesh(new THREE.BoxGeometry(width, .2, 1.8), wood, 0, y - 1.22, 0);
-    addMesh(new THREE.BoxGeometry(width, GAP, .2), back, 0, y, -1);
-    addMesh(new THREE.PlaneGeometry(1.8, .5), label('Stage ' + name, color), -width / 2 + 1.1, y - 1.22, .92);
     const mat = new THREE.MeshStandardMaterial({ color, roughness: .6 });
     for (let n = 0; n < PER_STAGE; n++) {
-      const b = addMesh(bookGeo, mat, (n - (PER_STAGE - 1) / 2) * SPACING, y, 0);
-      b.userData = { id: name + '-' + (n + 1), stage: s, n: n + 1, mat };
-      const band = new THREE.Mesh(bandGeo, bandMat);
-      band.position.y = .75; b.add(band);
+      const row = s * ROWS + Math.floor(n / PER_ROW), y = -row * GAP;
+      const x = (n % PER_ROW - (PER_ROW - 1) / 2) * SPACING;
+      const b = addMesh(bookGeo, mat, x, y, 0);
+      b.userData = { id: name + '-' + (n + 1), stage: s, n: n + 1 };
+      const face = new THREE.Mesh(faceGeo, paintFace('', n + 1, color));
+      face.position.z = .022;
+      const mark = new THREE.Mesh(markGeo, markMat);
+      mark.position.set(-W / 2 + .22, H / 2 - .22, .03);
+      mark.visible = false;
+      b.add(face, mark);
       books.push(b);
     }
+    for (let r = 0; r < ROWS; r++) {
+      const y = -(s * ROWS + r) * GAP;
+      addMesh(new THREE.BoxGeometry(width, .34, 1.6), wood, 0, y - H / 2 - .17, 0);
+      addMesh(new THREE.BoxGeometry(width, GAP, .2), back, 0, y, -.9);
+    }
+    addMesh(new THREE.PlaneGeometry(1.5, .33), label('Stage ' + name, color),
+      -width / 2 + .85, -s * ROWS * GAP - H / 2 - .17, .81);
   });
 
-  let camY = 0, queued = false, coverMats = null;
-  const maxDown = -(STAGES.length - 1) * GAP;
+  const byId = new Map(books.map(b => [b.userData.id, b]));
+  async function setFace(id, title, cover) {
+    const b = byId.get(id), data = b.userData;
+    if ((data.title || '') === title && (data.cover || null) === cover) return;
+    data.title = title; data.cover = cover;
+    const image = cover ? await createImageBitmap(cover).catch(() => null) : null;
+    if (data.title === title && data.cover === cover) {
+      const face = b.children[0];
+      face.material.map.dispose(); face.material.dispose();
+      face.material = paintFace(title, data.n, STAGES[data.stage][1], image);
+      draw();
+    }
+    image?.close();
+  }
+
+  let camY = 0, queued = false, viewH = 10;
+  const bottom = -(STAGES.length * ROWS - 1) * GAP - 1.8;
 
   function draw() {
     if (queued) return;
@@ -72,40 +122,23 @@ export function createShelf(onPick) {
       renderer.render(scene, camera);
     });
   }
-  const scrollTo = y => { camY = Math.min(0, Math.max(maxDown, y)); draw(); };
+  const scrollTo = y => { camY = Math.min(TOP - viewH / 2, Math.max(bottom + viewH / 2, y)); draw(); };
 
-  function dropCover() {
-    coverMats?.forEach(m => { if (m.map) { m.map.image.close?.(); m.map.dispose(); m.dispose(); } });
-    coverMats = null;
-  }
-
-  let ticket = 0;
-  // 선택한 책은 앞으로 나와 돌아서며 표지를 보여준다
-  async function update(reads, selectedId, cover) {
-    const mine = ++ticket;
-    const bitmap = cover ? await createImageBitmap(cover, { imageOrientation: 'flipY' }).catch(() => null) : null;
-    if (mine !== ticket) { bitmap?.close(); return; }
-    dropCover();
+  // 선택한 책은 앞으로 나와 정면을 본다
+  function update(reads, selectedId) {
     for (const b of books) {
-      const read = reads[b.userData.id] > 0, picked = b.userData.id === selectedId;
-      b.children[0].visible = read && !picked;
-      b.rotation.y = picked ? -Math.PI / 2 : 0;
-      b.position.z = picked ? 1.6 : read ? .25 : 0;
-      b.material = b.userData.mat;
-      if (picked && bitmap) {
-        const map = new THREE.Texture(bitmap);
-        map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.needsUpdate = true;
-        coverMats = Array(6).fill(b.userData.mat);
-        coverMats[0] = new THREE.MeshBasicMaterial({ map });
-        b.material = coverMats;
-      }
+      const picked = b.userData.id === selectedId;
+      b.rotation.y = picked ? 0 : TILT;
+      b.position.z = picked ? 1.3 : 0;
+      b.scale.setScalar(picked ? 1.12 : 1);
+      b.children[1].visible = reads[b.userData.id] > 0;
     }
     draw();
   }
 
   const ray = new THREE.Raycaster(), point = new THREE.Vector2();
   const el = renderer.domElement;
-  const unitsPerPixel = () => 2 * camera.position.z * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
+  const unitsPerPixel = () => viewH / innerHeight;
   let start = null;
   el.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
@@ -131,15 +164,21 @@ export function createShelf(onPick) {
   el.addEventListener('wheel', e => scrollTo(camY - e.deltaY * unitsPerPixel()), { passive: true });
 
   function resize() {
+    const top = camY + viewH / 2;
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     const half = Math.tan(camera.fov * Math.PI / 360);
-    camera.position.z = Math.max((width + .6) / (2 * half * camera.aspect), 12);
+    camera.position.z = Math.max((width + .5) / (2 * half * camera.aspect), 12);
+    viewH = 2 * half * camera.position.z;
     camera.updateProjectionMatrix();
-    draw();
+    scrollTo(top - viewH / 2);
   }
+  camY = TOP - viewH / 2;
   addEventListener('resize', resize);
   resize();
 
-  return { update, goto: s => scrollTo(-s * GAP), total: books.length };
+  return {
+    update, setFace, books: books.map(b => b.userData), total: books.length,
+    goto: s => scrollTo(-s * ROWS * GAP + TOP - viewH / 2)
+  };
 }
