@@ -1,4 +1,5 @@
 import * as db from './db.js';
+import { unlock, norm } from './lock.js';
 
 const $ = id => document.getElementById(id);
 const fail = message => { $('error').textContent = message; $('error').hidden = false; };
@@ -8,6 +9,12 @@ $('error').onclick = () => $('error').hidden = true;
 const { createShelf, STAGES } = await import('./shelf.js').catch(e => {
   fail('3D 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'); throw e;
 });
+
+const bundle = await unlock();
+const slotTitle = book => bundle.stages[STAGES[book.stage][0]]?.[book.n - 1] || '';
+const titleOf = (r, book) => r.title || slotTitle(book);
+// 직접 넣은 표지가 있으면 그것을, 없으면 제목이 같은 표지를 쓴다
+const coverOf = (r, book) => r.cover || bundle.byTitle.get(norm(titleOf(r, book))) || null;
 
 const KEY = 'ort-reads';
 let reads = {};
@@ -50,11 +57,12 @@ function render() {
   $('total').textContent = `읽은 책 ${done} / ${shelf.total}`;
   $('panel').hidden = !selected;
   const r = selected && record(selected.id);
-  shelf.update(reads, selected?.id, r?.cover);
+  const cover = r && coverOf(r, selected);
+  shelf.update(reads, selected?.id, cover);
   if (!selected) return;
-  $('title').textContent = r.title || `Stage ${STAGES[selected.stage][0]} · ${selected.n}번 책`;
-  $('thumb').hidden = !r.cover;
-  if (r.cover) $('thumb').src = url(r.cover);
+  $('title').textContent = titleOf(r, selected) || `Stage ${STAGES[selected.stage][0]} · ${selected.n}번 책`;
+  $('thumb').hidden = !cover;
+  if (cover) $('thumb').src = url(cover);
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
   $('body').replaceChildren(...{ read: readTab, record: recordTab, words: wordTab, book: bookTab }[tab](r));
 }
@@ -169,47 +177,28 @@ async function setCover(r, blob) {
   r.cover = await shrink(blob);
   await save(r); render();
 }
-async function searchCovers(r, title, results) {
-  results.textContent = '찾는 중…';
-  try {
-    const q = new URLSearchParams({ title, fields: 'title,cover_i', limit: '20' });
-    const res = await fetch('https://openlibrary.org/search.json?' + q);
-    if (!res.ok) throw new Error(res.status);
-    const found = (await res.json()).docs.filter(d => d.cover_i);
-    if (!found.length) return results.textContent = '표지를 찾지 못했습니다. 직접 촬영해 주세요.';
-    results.replaceChildren(...found.map(d => {
-      const src = `https://covers.openlibrary.org/b/id/${d.cover_i}`;
-      const pick = button('', async () => {
-        try {
-          const img = await fetch(src + '-L.jpg');
-          if (!img.ok) throw new Error(img.status);
-          await setCover(r, await img.blob());
-        } catch { fail('표지를 내려받지 못했습니다.'); }
-      });
-      pick.append(el('img', { src: src + '-S.jpg', alt: d.title }), el('small', { textContent: d.title }));
+function bookTab(r) {
+  const title = el('input', { value: titleOf(r, selected), placeholder: '영어 책 제목으로 표지 찾기', lang: 'en' });
+  const results = el('div', { className: 'covers' });
+  const show = () => {
+    const q = norm(title.value);
+    const found = q ? bundle.covers.filter(c => norm(c.title).includes(q)).sort((a, b) => a.title.length - b.title.length).slice(0, 12) : [];
+    results.replaceChildren(...found.map(c => {
+      const pick = button('', async () => { r.title = c.title; r.cover = null; await save(r); render(); });
+      pick.append(el('img', { src: url(c.blob), alt: '' }), el('small', { textContent: c.title }));
       return pick;
     }));
-  } catch { results.textContent = '검색에 실패했습니다. 인터넷 연결을 확인해 주세요.'; }
-}
-function bookTab(r) {
-  const title = el('input', { value: r.title, placeholder: '영어 책 제목', lang: 'en' });
-  const results = el('div', { className: 'covers' });
-  const keepTitle = async () => { r.title = title.value.trim(); await save(r); $('title').textContent = r.title || `${selected.n}번 책`; };
-  title.onchange = keepTitle;
+  };
+  title.oninput = show;
+  title.onchange = async () => {
+    r.title = title.value.trim(); await save(r);
+    $('title').textContent = r.title || `${selected.n}번 책`;
+  };
   const file = el('input', { type: 'file', accept: 'image/*', hidden: true });
   file.onchange = () => file.files[0] && setCover(r, file.files[0]);
-  return [
-    title,
-    el('div', { className: 'row' },
-      button('웹에서 표지 찾기', async () => {
-        await keepTitle();
-        if (r.title) searchCovers(r, r.title, results); else results.textContent = '제목을 먼저 입력해 주세요.';
-      }, 'primary'),
-      button('표지 촬영·선택', () => file.click())),
-    file, results
-  ];
+  show();
+  return [title, button('표지 직접 촬영·선택', () => file.click(), 'wide'), file, results];
 }
-
 /* 백업: 모든 기록을 파일 하나로 */
 const toData = blob => new Promise((ok, no) => {
   const f = new FileReader();

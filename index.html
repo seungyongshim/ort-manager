@@ -14,6 +14,7 @@
     -webkit-tap-highlight-color:transparent}
   canvas{display:block;touch-action:none;-webkit-user-select:none;user-select:none}
   [hidden]{display:none!important}
+  button:disabled{opacity:.5}
   button,input{font:inherit;font-size:16px;border:0;border-radius:12px;min-height:48px}
   button{cursor:pointer;touch-action:manipulation;background:#eadfd0;color:#2a211a;font-weight:700;padding:0 14px}
   input{background:#fff;border:1px solid #d9cbb8;padding:0 12px;min-width:0;width:100%;box-sizing:border-box;color:#2a211a}
@@ -50,12 +51,22 @@
   .covers button{padding:6px}
   .covers img{display:block;margin:0 auto;height:80px}
   .covers small{display:block;font-weight:400}
-  #error{position:fixed;left:16px;right:16px;top:70px;background:#c0453b;border-radius:12px;padding:12px;text-align:center}
+  #lock{position:fixed;inset:0;z-index:10;background:#1d1712;display:flex;justify-content:center;align-items:flex-start;padding-top:18vh}
+  #lock form{display:flex;flex-direction:column;gap:12px;width:min(320px,86vw);text-align:center}
+  #error{z-index:11;position:fixed;left:16px;right:16px;top:70px;background:#c0453b;border-radius:12px;padding:12px;text-align:center}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js"}}</script>
 <script type="module" src="app.js"></script>
 </head>
 <body>
+<div id="lock">
+  <form>
+    <h1>ORT 책장</h1>
+    <input type="password" autocomplete="current-password" placeholder="비밀번호" autocapitalize="off" required>
+    <button class="primary" disabled>들어가기</button>
+    <p role="status">불러오는 중…</p>
+  </form>
+</div>
 <header>
   <h1>ORT 책장</h1><div id="total"></div>
   <button id="export" type="button">백업</button>
