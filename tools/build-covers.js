@@ -55,32 +55,38 @@ async function download(id) {
   return null;
 }
 
-// 판본의 시리즈 표기("Stage 5" 등)로 단계를 정한다. 표기가 없으면 빈 값.
-async function findStages(docs) {
-  const file = path.join(cache, 'editions.json');
+// 작품별 판본 목록 (발행 연도, 언어, 표지)
+async function findEditions(docs) {
+  const file = path.join(cache, 'editions-v2.json');
   const known = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-  const queue = docs.filter(d => !known[d.cover_i]);
+  const queue = docs.filter(d => !known[d.key]);
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let d; (d = queue.pop());) {
       try {
-        const res = await fetch(`https://openlibrary.org${d.key}/editions.json?limit=50`, { headers });
+        const res = await fetch(`https://openlibrary.org${d.key}/editions.json?limit=100`, { headers });
         if (!res.ok) throw new Error(res.status);
-        known[d.cover_i] = (await res.json()).entries.map(e => ({
-          text: [e.title, e.subtitle, ...(e.series || []), e.edition_name].filter(Boolean).join(' | '), covers: e.covers || [] }));
+        known[d.key] = (await res.json()).entries.map(e => ({
+          text: [e.title, e.subtitle, ...(e.series || []), e.edition_name].filter(Boolean).join(' | '),
+          covers: (e.covers || []).filter(c => c > 0),
+          year: Number(String(e.publish_date || '').match(/(19|20)\d\d/)?.[0] || 0),
+          langs: (e.languages || []).map(l => l.key.split('/').pop()),
+          oxford: /oxford/i.test((e.publishers || []).join())
+        }));
       } catch (e) { console.warn('판본 조회 실패', d.key, e.message); }
     }
   }));
   fs.writeFileSync(file, JSON.stringify(known));
-  // "Stages 6-7" 같은 묶음 표기는 제외
-  const re = /\bstages?\s*(\d+\+?)(?!\s*[-–&\d])/i;
-  return d => {
-    const editions = known[d.cover_i] || [];
-    const sameCover = editions.filter(e => e.covers.includes(d.cover_i));
-    const found = [...sameCover, ...editions].map(e => e.text.match(re)?.[1]).find(Boolean) || '';
-    return found === '1+' ? found : found.replace('+', '');
-  };
+  return known;
 }
 
+const english = e => (!e.langs.length || e.langs.includes('eng')) && !/coeden|rhydychen/i.test(e.text);
+
+// "Stages 6-7" 같은 묶음 표기는 제외
+function stageOf(editions) {
+  const re = /\bstages?\s*(\d+\+?)(?!\s*[-–&\d])/i;
+  const found = editions.map(e => e.text.match(re)?.[1]).find(Boolean) || '';
+  return found === '1+' ? found : found.replace('+', '');
+}
 function password() {
   if (!fs.existsSync(passwordFile)) {
     const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -94,22 +100,32 @@ function password() {
 
 (async () => {
   fs.mkdirSync(cache, { recursive: true });
-  const best = new Map();
-  const score = d => /hunt|brychta/i.test(d.author_name?.join() || '') ? 1 : 0;
+  const titles = new Map();
   for (const d of await search()) {
     if (!d.cover_i || /oxford reading tree|\bstages?\b|\bpack\b|teacher|workbook|guide|handbook/i.test(d.title)) continue;
     const key = norm(d.title);
-    if (key && (!best.has(key) || score(d) > score(best.get(key)))) best.set(key, d);
+    if (key) titles.set(key, [...(titles.get(key) || []), d]);
   }
-  const stageOf = await findStages([...best.values()]);
-  const queue = [...best.values()], covers = [];
+  const editions = await findEditions([...titles.values()].flat());
+  const queue = [...titles.values()], covers = [];
   console.log('표지 후보', queue.length);
   await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let d; (d = queue.pop());) {
-      const data = await download(d.cover_i);
-      if (data) covers.push({ title: d.title, data, stage: stageOf(d) });
+    for (let works; (works = queue.pop());) {
+      const all = works.flatMap(d => editions[d.key] || []);
+      // 영어판이 하나도 없으면 제외. 옥스퍼드판 중 가장 최근 연도부터 표지를 고른다.
+      const found = all.filter(english).sort((a, b) => b.oxford - a.oxford || b.year - a.year);
+      if (all.length && !found.length) continue;
+      const newest = found.filter(e => e.covers.length);
+      const candidates = [...newest.map(e => ({ id: e.covers[0], year: e.year })), { id: works[0].cover_i, year: 0 }];
+      for (const c of candidates.slice(0, 5)) {
+        const data = await download(c.id);
+        if (data) { covers.push({ title: works[0].title, data, stage: stageOf(found), year: c.year }); break; }
+      }
     }
   }));
+  const years = {};
+  covers.forEach(c => { const k = c.year >= 2011 ? '2011 이후' : c.year ? '2010 이전' : '연도 미상'; years[k] = (years[k] || 0) + 1; });
+  console.log('표지 판본 연도', years);
   covers.sort((a, b) => a.title.localeCompare(b.title));
 
   const have = new Set(covers.map(c => norm(c.title)));

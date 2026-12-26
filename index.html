@@ -56,6 +56,30 @@
   #lock{position:fixed;inset:0;z-index:10;background:#1d1712;display:flex;justify-content:center;align-items:flex-start;padding-top:18vh}
   #lock form{display:flex;flex-direction:column;gap:12px;width:min(320px,86vw);text-align:center}
   #error{z-index:11;position:fixed;left:16px;right:16px;top:70px;background:#c0453b;border-radius:12px;padding:12px;text-align:center}
+  header,nav{padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}
+  /* 휴대폰 세로 */
+  @media (max-width:600px){
+    header{flex-wrap:wrap;gap:6px;padding-top:calc(env(safe-area-inset-top) + 6px)}
+    h1{font-size:18px}
+    #total{font-size:13px}
+    header button{min-height:40px;padding:0 10px;font-size:14px}
+    #search{order:9;width:100%;min-height:40px}
+    nav{justify-content:flex-start;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    nav button{flex:0 0 48px}
+    #panel{left:8px;right:8px;width:auto;top:28%;bottom:calc(env(safe-area-inset-bottom) + 8px);padding:12px;z-index:5}
+    .card strong{font-size:32px}
+  }
+  /* 휴대폰 가로 */
+  @media (max-height:500px){
+    header{padding-top:6px;padding-bottom:6px}
+    header button,#search{min-height:36px}
+    nav{padding-top:6px;padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+    nav button{min-height:40px}
+    #panel{top:8px;bottom:8px;right:max(8px,env(safe-area-inset-right));left:auto;width:min(420px,60vw);padding:10px;gap:6px;z-index:5}
+    #thumb{height:48px}
+    .head button,#tabs button{min-height:40px}
+    .card{padding:8px}
+  }
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js"}}</script>
 <script type="module" src="app.js"></script>

@@ -8,8 +8,9 @@ export const STAGES = [
   ['10', '#e6e6e6'], ['11', '#b7d94c'], ['12', '#d9a066'], ['13', '#b8b8c4'], ['14', '#d88a8a'], ['15', '#8fa8d8'], ['16', '#a9c9a4']
 ];
 export const PER_STAGE = 24;
-const PER_ROW = 12, ROWS = PER_STAGE / PER_ROW;
-const GAP = 2.6, SPACING = 0.95, W = 1.45, H = 1.9, TILT = 0.4, TOP = 2.1;
+const GAP = 2.6, SPACING = 0.95, W = 1.45, H = 1.9, TILT = 0.4;
+// 휴대폰처럼 좁은 화면은 한 줄에 5권
+const perRowFor = () => innerWidth < 600 ? 5 : 12;
 
 // sections: [{ label, color, books }] / getFace(book) → { title, cover }
 export function createShelf(sections, getFace, onPick) {
@@ -28,16 +29,18 @@ export function createShelf(sections, getFace, onPick) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z); scene.add(m); return m;
   };
-  const width = (PER_ROW - 1) * SPACING + W + 0.8;
   const wood = new THREE.MeshStandardMaterial({ color: '#8a5a36', roughness: .8 });
   const back = new THREE.MeshStandardMaterial({ color: '#4d3222' });
   const bookGeo = new THREE.BoxGeometry(W, H, 0.04);
   const faceGeo = new THREE.PlaneGeometry(W, H);
-  const plankGeo = new THREE.BoxGeometry(width, .34, 1.6);
-  const backGeo = new THREE.BoxGeometry(width, GAP, .2);
+  const plankGeo = new THREE.BoxGeometry(1, .34, 1.6);
+  const backGeo = new THREE.BoxGeometry(1, GAP, .2);
   const markGeo = new THREE.CircleGeometry(0.17, 5);
   const markMat = new THREE.MeshBasicMaterial({ color: '#ffd93b' });
-  const rows = [], byId = new Map(), starts = [];
+  const rows = [], byId = new Map(), starts = [], books = [];
+  const furniture = new THREE.Group();
+  scene.add(furniture);
+  let perRow = 0, width = 0, top = 2.1;
 
   function texture(canvas) {
     const t = new THREE.CanvasTexture(canvas);
@@ -75,34 +78,55 @@ export function createShelf(sections, getFace, onPick) {
     return new THREE.MeshBasicMaterial({ map: texture(c) });
   }
 
-  sections.forEach(section => {
+  const groups = sections.map(section => {
     const mat = new THREE.MeshStandardMaterial({ color: section.color, roughness: .6 });
     const blank = new THREE.MeshBasicMaterial({ color: section.color });
-    const first = rows.length;
-    starts.push(first);
-    section.books.forEach((book, i) => {
-      const row = first + Math.floor(i / PER_ROW);
-      const b = addMesh(bookGeo, mat, (i % PER_ROW - (PER_ROW - 1) / 2) * SPACING, -row * GAP, 0);
+    const meshes = section.books.map(book => {
+      const b = addMesh(bookGeo, mat, 0, 0, 0);
       b.rotation.y = TILT;
-      b.userData = { book, row, color: section.color, blank, shown: null };
+      b.userData = { book, row: 0, color: section.color, blank, shown: null };
       const face = new THREE.Mesh(faceGeo, blank);
       face.position.z = .022;
       const mark = new THREE.Mesh(markGeo, markMat);
       mark.position.set(-W / 2 + .22, H / 2 - .22, .03);
       mark.visible = false;
       b.add(face, mark);
-      (rows[row] ||= []).push(b);
+      books.push(b);
       byId.set(book.id, b);
+      return b;
     });
-    for (let row = first; row < rows.length; row++) {
-      addMesh(plankGeo, wood, 0, -row * GAP - H / 2 - .17, 0);
-      addMesh(backGeo, back, 0, -row * GAP, -.9);
-    }
-    addMesh(new THREE.PlaneGeometry(1.5, .33), label(section.label, section.color),
-      -width / 2 + .85, -first * GAP - H / 2 - .17, .81);
+    const tag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .33), label(section.label, section.color));
+    scene.add(tag);
+    return { meshes, tag };
   });
-  const books = rows.flat();
 
+  // 한 줄 권수에 맞춰 책과 선반을 다시 놓는다
+  function layout(count) {
+    perRow = count;
+    width = (perRow - 1) * SPACING + W + 0.8;
+    rows.length = 0;
+    furniture.clear();
+    groups.forEach(({ meshes, tag }, s) => {
+      const first = starts[s] = rows.length;
+      meshes.forEach((b, i) => {
+        const row = first + Math.floor(i / perRow);
+        b.position.x = (i % perRow - (perRow - 1) / 2) * SPACING;
+        b.position.y = -row * GAP;
+        b.userData.row = row;
+        (rows[row] ||= []).push(b);
+      });
+      tag.visible = meshes.length > 0;
+      tag.position.set(-width / 2 + .85, -first * GAP - H / 2 - .17, .81);
+    });
+    rows.forEach((_, row) => {
+      for (const [geo, mat, y, z] of [[plankGeo, wood, -H / 2 - .17, 0], [backGeo, back, 0, -.9]]) {
+        const m = new THREE.Mesh(geo, mat);
+        m.scale.x = width;
+        m.position.set(0, -row * GAP + y, z);
+        furniture.add(m);
+      }
+    });
+  }
   // 화면 근처의 표지만 메모리에 올린다 (900권 이상이라 전부 올리면 iPad가 버티지 못한다)
   const loaded = new Set();
   function setMaterial(b, material) {
@@ -129,7 +153,7 @@ export function createShelf(sections, getFace, onPick) {
   }
 
   let camY = 0, queued = false, viewH = 10, glide = 0;
-  const bottom = -(rows.length - 1) * GAP - 1.8;
+  const bottom = () => -(rows.length - 1) * GAP - 1.8;
 
   function draw() {
     if (queued) return;
@@ -140,8 +164,8 @@ export function createShelf(sections, getFace, onPick) {
       renderer.render(scene, camera);
     });
   }
-  const scrollTo = y => { camY = Math.min(TOP - viewH / 2, Math.max(bottom + viewH / 2, y)); stream(); draw(); };
-  const scrollToRow = row => { cancelAnimationFrame(glide); scrollTo(-row * GAP + TOP - viewH / 2); };
+  const scrollTo = y => { camY = Math.min(top - viewH / 2, Math.max(bottom() + viewH / 2, y)); stream(); draw(); };
+  const scrollToRow = row => { cancelAnimationFrame(glide); scrollTo(-row * GAP + top - viewH / 2); };
 
   // 선택한 책은 앞으로 나와 정면을 본다
   function update(reads, selectedId) {
@@ -203,20 +227,25 @@ export function createShelf(sections, getFace, onPick) {
   el.addEventListener('wheel', e => { cancelAnimationFrame(glide); scrollTo(camY - e.deltaY * unitsPerPixel()); }, { passive: true });
 
   function resize() {
-    const top = camY + viewH / 2;
+    // 화면 위쪽에 보이던 책을 기억했다가 배치가 바뀌어도 그 자리로 돌아간다
+    const anchor = perRow ? rows[Math.max(0, Math.round((top - viewH / 2 - camY) / GAP))]?.[0] : null;
+    const offset = camY + viewH / 2;
+    const changed = perRowFor() !== perRow;
+    if (changed) layout(perRowFor());
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     const half = Math.tan(camera.fov * Math.PI / 360);
-    camera.position.z = Math.max((width + .5) / (2 * half * camera.aspect), 12);
+    camera.position.z = Math.max((width + .3) / (2 * half * camera.aspect), 12);
     viewH = 2 * half * camera.position.z;
     camera.updateProjectionMatrix();
-    scrollTo(top - viewH / 2);
+    // 첫 줄이 상단 메뉴에 가리지 않게 여백을 둔다
+    top = H / 2 + (document.querySelector('header').offsetHeight + 4) * unitsPerPixel();
+    if (!anchor) scrollToRow(0);
+    else if (changed) scrollToRow(anchor.userData.row);
+    else scrollTo(offset - viewH / 2);
   }
-  camY = TOP - 5;
   addEventListener('resize', resize);
   resize();
-  scrollToRow(0);
-
   return {
     update, refresh, total: books.length,
     goto: section => scrollToRow(starts[section]),
